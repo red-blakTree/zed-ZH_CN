@@ -3,7 +3,7 @@ title: fork 发布 release 的流程与版本号策略
 type: concept
 tags: [release, tag, workflow, fork, versioning]
 created: 2026-09-26
-updated: 2026-11-13
+updated: 2026-11-25
 status: active
 ---
 
@@ -15,7 +15,7 @@ status: active
 
 ## 要点
 
-- **触发方式**：推送 `v*` 标签（或 workflow_dispatch 手动触发）。release job 依赖 `bundle_linux_x86_64` / `bundle_windows_x86_64` / `bundle_macos_aarch64` 三个构建 job（单 job 超时 360 分钟），产物由 `softprops/action-gh-release@v2` 上传，`make_latest: true`。
+- **触发方式**：推送 `v*` 标签（或 workflow_dispatch 手动触发）。release job 依赖 `bundle_linux_x86_64` 构建 job（单 job 超时 360 分钟），产物由 `softprops/action-gh-release@v2` 上传，`make_latest: true`。
 - **版本号来源**：`script/get-crate-version zed` 读 `crates/zed/Cargo.toml` 的 `version`，用于 Release 标题 `Zed {version} (汉化版)` 与发布说明头部"基于 Zed v{version}"；tag 触发时标签名即 `v{...}`。改版本需同步 `Cargo.lock` 中 `name = "zed"` 条目，否则 lock 不一致。
 - **发布通道**：仓库内 `crates/zed/RELEASE_CHANNEL` 当前提交值为 `stable`（此前长期为 `dev` 以便本地开发共存）；各 bundle job 检出后仍统一覆盖为 `stable` 再构建，无需修改仓库文件。
 - **版本号策略（2026-10-30 决策，取代 2026-09-26 的「取上游已发布 stable 版本」）**：版本号由发布者指定（`python3 scripts/sync-upstream-version.py --version X.Y.Z`，同时写入本仓库 `crates/zed/Cargo.toml` 与 `Cargo.lock` 的 `zed` 条目），`release.yml` 的 `verify_version` job 在构建前三重校验：
@@ -28,10 +28,13 @@ status: active
 - **版本号判定要先分清上游两条线**：stable/preview 的 tag 提交、`upstream/main` 是不同分支。`git merge-base --is-ancestor <tag> upstream/main` 对 stable tag 通常是**否**（v1.25.3 的父提交就不在 main 上），不能据此判断"上游没发布”。权威依据是 GitHub Releases API 的 `prerelease=false` 清单，而不是 main 的 Cargo.toml 版本号。
 - **fetch 上游 tag 会污染本地标签**：`git fetch <url> refs/tags/v...` 会把上游 tag 直接写进本地 `refs/tags/`，与 fork 的发布标签同名冲突（本次误入 7 个）。fetch 上游 tag 时必须重命名（`refs/tags/vX:+refs/tags/upstream-vX`），用完即删；否则打 fork 标签前先核对 `git rev-parse refs/tags/vX` 指向提交是否在 fork 历史里。
 - **推送**：远端 `origin` 为 `git@github.com:red-blakTree/zed-ZH_CN.git`；SSH :22 不通时改走 HTTPS（经 git-proxy）：`git push https://github.com/red-blakTree/zed-ZH_CN.git main`；推后 `git update-ref refs/remotes/origin/main <sha>` 同步跟踪引用。
+- **发布通道仓库地址有两处字面量**：`crates/auto_update/src/auto_update.rs` 的 `GITHUB_RELEASE_REPO`（检查更新、取 Release 正文与更新说明链接）与 `crates/zed/src/zed.rs` 关于页的 `ZH_CN_REPO_URL`（GPL-3.0 §5 署名链接）。两处必须与 `origin` 仓库名一致，改名时一起改。
 - **标签**：直接在 main 提交上打标签，不单独建 release 分支。早期用轻量标签（`git tag vX.Y.Z`，v1.24.2 及更早），v1.27.0 起改用附注标签（`git tag -a vX.Y.Z -m "Zed 汉化版 vX.Y.Z" <sha>`）以便在 `git tag -n` 里看到版本说明；两种形式 workflow 都按标签名解析版本。
 - **Linux 安装包（2026-10-30 起，2026-11-21 起仅保留 Linux）**：产出 `zed-zh-cn_<版本>_amd64.deb`（`script/bundle-linux-deb`）与 `zed-linux-x86_64.tar.gz`，另附 `zed-remote-server-linux-x86_64.gz`；Windows/macOS 打包 job 已移除。
-- **deb 打包要点**：包名 `zed-zh-cn` 并 `Conflicts`/`Replaces` `zed`，装到 `/usr/lib/zed`、软链 `/usr/bin/zed`、桌面项与 hicolor 图标放 `/usr/share`；`share/` 不重复装进 `/usr/lib/zed`。运行时 `Depends` 由 `ldd` 实测推导：跳过包内自带同名库，其余映射到 `dpkg -S` 的包名，并对 Ubuntu 24.04 的 t64 改名（`libasound2`、`libglib2.0-0`、`libblkid1`、`libmount1`、`libselinux1`）写「原名 | t64名」备选。构建机改用 `ubuntu-latest` 后，二进制要求的最低 glibc 随之抬升（当前为 Ubuntu 24.04 级别），更旧的发行版需自行在旧环境构建。
+- **deb 打包要点**：包名 `zed-zh-cn` 并 `Conflicts`/`Replaces` `zed`，装到 `/usr/lib/zed`、软链 `/usr/bin/zed`、桌面项与 hicolor 图标放 `/usr/share`；`share/` 不重复装进 `/usr/lib/zed`。运行时 `Depends` 由 `ldd` 实测推导：跳过包内自带同名库，其余映射到 `dpkg -S` 的包名，并对 Ubuntu 24.04 的 t64 改名（`libasound2`、`libglib2.0-0`、`libblkid1`、`libmount1`、`libselinux1`）写「原名 | t64名」备选。构建机改用 `ubuntu-latest` 后，二进制要求的最低 glibc 随之抬升（当前为 Ubuntu 24.04 级别），更旧的发行版需自行在旧环境构建；**不要打包 `libstdc++.so.6`**，否则经 `RPATH` 覆盖宿主库、Mesa 的 `libSPIRV-Tools` 加载失败。
 - **验证流水线**：`release.yml` 的 `workflow_dispatch` 带 `dry_run` 布尔输入，为真时只构建 Linux 安装包、跳过创建 Release，用于不打标签验证打包链路。
+- **版本号超前会让应用内更新说明变空白**：`view_release_notes_locally` 请求 zed.dev 的 `/api/release_notes/v2/{channel}/{version}`，该接口只为上游自己正式发布过的版本给正文（汉化版 `1.31.0` 返回 200 + 空串）。现按「上游正文 → 自建 GitHub Release 正文 → 都空则报错」三级取舍兜底，正文来源是发布时写入 Release 的 `RELEASE_NOTES.md`；`release_notes_url` 的浏览器链接也已改指 `https://github.com/{GITHUB_RELEASE_REPO}/releases/tag/v{version}`，不再依赖 zed.dev 的 `/releases` 页面。细节见 [应用内查看 Release Note 空白](../queries/release-notes-blank-fork-channel.md)。
+- **`verify_version` 需要 GitHub API token**：`--check-not-behind stable` 访问 `api.github.com`，未认证请求在 runner 共享 IP 上会 403 `rate limit exceeded`，14 秒内即失败。脚本按 `GITHUB_TOKEN` / `GH_TOKEN` 环境变量附带 `Authorization: Bearer`，`release.yml` 的校验步骤因此传入 `${{ github.token }}`。
 
 ## 验证与遗留
 
@@ -50,9 +53,11 @@ status: active
   5. **链接缺 `-l` 名**：只装运行库、缺 `libx11-xcb-dev`/`libxkbcommon-x11-dev` 时链接报 `unable to find library -lxkbcommon-x11` / `-lX11-xcb`。在 `tmp/syslibs` 里给 `libX11-xcb.so.1`、`libxkbcommon-x11.so.0` 建无版本号软链并设 `LIBRARY_PATH`，无需 apt。
   6. **许可证**：`script/generate-licenses` 需要 `cargo-about 0.8.2`，缺失时先 `cargo install cargo-about@0.8.2 --locked`。
   7. 完整命令：`PATH="$PWD/tmp/bin:$PATH" LIBRARY_PATH="$PWD/tmp/syslibs" CC=clang-22 CXX=clang++-22 LLD=/usr/bin/ld.lld-22 REMOTE_SERVER_TARGET=x86_64-unknown-linux-gnu bash script/bundle-linux --skip-sentry`，随后 `bash script/bundle-linux-deb`。
+- 2026-11-23 发布 v1.31.0（**已发布**）：版本号按用户要求与上游 `main` 一致（1.31.0，上游正式发布线最新 1.29.3），`Cargo.toml`/`Cargo.lock`/`README`/`RELEASE_NOTES` 四处一致，在 `199b8cfa64` 打附注标签 `v1.31.0` 推送触发 run 45122919207。失败链三段：① 首轮 run 45120039495 三平台全部卡在许可证生成（`pdf-render-types` AGPL，见上文要点）→ 锁 `pdf-render = "=1.3.0"`（`edf253165e`）；② 重打标签后 run 45122720126 在 `verify_version` 14 秒失败（GitHub API 未认证限流）→ 脚本与 workflow 改用 runner token（`199b8cfa64`）；③ 第三轮 run 45122919207 里 Linux（1h14m19s）、Windows（2h04m40s）成功，macOS 在 dmg 阶段报 `hdiutil: udifrez failed - Resource temporarily unavailable`（macOS runner 瞬时资源问题，exit 70），`gh run rerun --failed` 重跑该 job（1h28m44s）后成功，发布 job 46s 创建 Release「Zed 1.31.0 (汉化版)」并标记 Latest，`target_commitish` 与标签同指 `199b8cfa64`，7 个产物齐全（`Zed-aarch64.dmg`、`Zed-x86_64.exe`、`zed-linux-x86_64.tar.gz`、`zed-zh-cn_1.31.0_amd64.deb` 74.8 MB、三个 `zed-remote-server-*`）。每次修好提交后都要「删除远端标签 → 在新提交上重打 → 推送」，标签历史见 `git tag -l v1.31.0`。
 - 2026-11-13 发布 v1.29.1（**已发布**，2026-11-14 完成）：首轮在合并前的 `4d236e7002` 打标签触发 run 43358134925，构建中被取消（当时准备先合并上游）。合并 upstream/main（`27bbbc1cc4`，1.30.0，76 提交）并修复焦点句柄与两处未汉化文案后，删除旧标签、在 `a8c7029f60` 重打附注标签 `v1.29.1` 推送，run 43379538856 全绿：`verify_version` 8s、Linux 1m23m14s、macOS 1h41m35s、Windows 1h36m06s、发布 job 34s，总计 1h42m24s。Release「Zed 1.29.1 (汉化版)」标记 Latest，`target_commitish` 与标签同指 `a8c7029f60`，7 个产物齐全（`Zed-aarch64.dmg`、`Zed-x86_64.exe`、`zed-linux-x86_64.tar.gz`、`zed-zh-cn_1.29.1_amd64.deb` 74.5 MB、三个 `zed-remote-server-*`）。版本号沿用上一轮用户指定的 1.29.1，高于上游正式线 1.28.1；代码基线 1.30.0 高于版本号属预期。
 - 2026-11-21 发布 v1.29.3（**已发布**，首个 Linux-only / `ubuntu-latest` 构建）：先在 `crates/zed/Cargo.toml` 与 `Cargo.lock` 把版本 1.29.1 → 1.29.3（与上游 stable 对齐，否则 `verify_version` 失败），提交 `dbd9f6b167`；附注标签 `v1.29.3` 推送触发 run 44858463228，`verify_version` 9s / Linux 1h17m18s / 发布 38s 全绿，Release「Zed 1.29.3 (汉化版)」标记 Latest，3 个产物：`zed-zh-cn_1.29.3_amd64.deb` 69.9 MB、`zed-linux-x86_64.tar.gz` 89.6 MB、`zed-remote-server-linux-x86_64.gz` 36.9 MB。下载 tar.gz 实测：`lib/` 已无 `libstdc++.so.6`（改为依赖系统库），容器内以 llvmpipe 启动，自报 `Zed 1.29.3 dbd9f6b` 并 `Rendered first frame`，确认非 GCC 12 环境的启动问题修复生效。同期修正 `run_tests` 的 fmt 红灯（提交 `5f2f8beaf3`）。
 
 ## 关联页面
 
 - [汉化 fork 同步 upstream 的合并模式与特性保留清单](fork-upstream-sync.md) — 合并时版本号行的处理。
+- [应用内查看 Release Note 空白](../queries/release-notes-blank-fork-channel.md) — zed.dev 更新说明接口对超前版本号返回空正文、以自建 GitHub Release 正文兜底的三级取舍。

@@ -3,7 +3,7 @@ title: 汉化 fork 同步 upstream 的合并模式与特性保留清单
 type: concept
 tags: [fork, upstream, merge, i18n, workflow]
 created: 2026-09-26
-updated: 2026-11-08
+updated: 2026-11-29
 status: active
 ---
 
@@ -11,12 +11,13 @@ status: active
 
 ## 定义
 
-本仓库是 zed-industries/zed 的简体中文汉化 fork（remote：`origin`=red-blakTree/zed-ZH_CN，`upstream`=zed-industries/zed）。周期性把 upstream/main 合并进本仓库 main，同时保留 fork 自有功能。
+本仓库是汉化 fork `ReachForStar/zed-ZH_CN` 的下游 fork（remote：`origin`=red-blakTree/zed-ZH_CN，上游同步对象=`ReachForStar/zed-ZH_CN` 的 main）。周期性把 zhcn/main 合并进本仓库 main，同时保留本仓库的 Linux-only 打包与精简 CI。**`zed-industries/zed` 是汉化上游自己的英文上游，不是本仓库的同步对象**（见 2026-11-29 的教训）。
 
 ## 要点
 
-- **fetch 走 HTTPS**：upstream/fork 的 remote 是 SSH（`git@github.com:`），本机 SSH :22 被墙；fetch/push 一律用 HTTPS（经 git-proxy，`http://127.0.0.1:7890`）：
-  `git fetch https://github.com/zed-industries/zed.git +refs/heads/main:refs/remotes/upstream/main`。
+- **同步对象只能是汉化上游 `ReachForStar/zed-ZH_CN`（2026-11-29 教训）**：直接合 `zed-industries/zed` 会把汉化改动当“本地改动”参与冲突裁决，等于绕开汉化上游重做一遍翻译，冲突量级从个位数涨到 35+，且极易在取上游结构时把 `t!` 回退成英文。fetch 汉化上游用：
+  `git fetch https://github.com/ReachForStar/zed-ZH_CN.git +refs/heads/main:refs/remotes/zhcn/main`。
+- **fetch 走 HTTPS**：remote 是 SSH（`git@github.com:`），本机 SSH :22 被墙；fetch/push 一律用 HTTPS（经 git-proxy，`http://127.0.0.1:7890`）：
 - **判读 diff 的陷阱**：`git diff <fork>..upstream` 列出的文件≠upstream 新提交改的文件。fork 自有改动（如 fs_watcher 健康检查、vendor notify）也会出现在该 diff 里。判断“upstream 这次改了什么”应看 `git log fork..upstream` 的提交及其 `git show`，避免误以为上游动了 fork 特性文件。
 - **典型冲突模式：上游 API 重构 × 本仓库 t! 本地化**。上游重构改调用形（如 `model.model.name()` → `model.name()`）并把字符串写死；fork 同位置是 `t!("...")`。解法=取上游新 API + 保留 `t!` 本地化键（键通常仍在 locale 中）。见 2026-09 的 language_model 重构冲突（agent_model_selector.rs、inline_prompt_editor.rs）。
 - **上游移动根目录配置 × fork 精简 workflow**：上游 #64303 把 `typos.toml`/`lychee.toml`/`livekit.yaml` 移到 `.config/`、`renovate.json` 移到 `.github/`，并同步改生成版 run_tests.yml；本仓库手工维护的 `run_tests.yml` 不会跟着改，typos 步骤仍指 `./typos.toml` 导致 CI 直接失败（"could not read config"）。合并后跑 `cargo xtask` 之外的自有 workflow 需人工核对配置路径引用。
@@ -36,6 +37,8 @@ status: active
 - **fork 早期手工 backport × 上游后来正式实现 → 合并时静默丢失**：fork 曾手工 backport `markdown` 的 `pending_heading_scroll` 机制（提交 `fb319c54010`），上游后来正式实现并加入 `defer_parsing`。两套实现并存时 merge 把上游在 `reset()`/`parse()` 里的清理逻辑判成冲突并丢弃，fork HEAD 因此长期缺上游的 pending 清理。本轮按上游恢复（`reset()` 重新应用 pending 滚动、`parse()` 空源时清 pending）。
 - **合并两侧新增 `use` 要按字母序**：rustfmt 默认开启 `reorder_imports`，两侧各加一个 `use` 时直接并排会触发 `cargo fmt --check` 失败；按字母序放置（如 `use ui_input::InputField;` → `use util::ResultExt;` → `use zed_i18n::t;`）。
 - **上游删模块 × fork 依赖点**：`http_client` 删除 `github`/`github_download`（统一资产下载）后，fork 的 `auto_update` 自建 GitHub Releases 通道必须改用 `github_releases` crate（`latest_github_release`、`get_release_by_tag_name`、`GithubReleaseAsset` 同名同签名），并补 `Cargo.toml` 依赖；用 `github_releases::` 全路径，别用别名导入。
+- **上游把元组结构体改成带字段结构体 × fork 直读内部字段**：`fs` 的 `WatchPaths` 从 newtype（`.0` 为注册表）变成 `entries` / `exact_depths` / `folded_depths`，fork 的 `check_watch_health` 里 `state.paths.0.iter()` 报 E0609。合并后先 grep fork 特性里读上游私有字段的地方（`.paths`、`.0`），再跑 `cargo check`。
+- **版本行不在冲突位置时 git 会静默采用上游值**：上游升 `crates/zed/Cargo.toml` 版本号时，若 fork 的版本行与原行不相邻可能自动合并成上游值。合并后必须显式核对 `grep -m1 '^version' crates/zed/Cargo.toml`，不能只依赖冲突提示；改回后跑 `cargo metadata` 让 `Cargo.lock` 的 `zed` 条目跟上。
 - **上游把 struct 字段改成访问器**：ACP SDK 3.6 把 `AvailableCommand.name` 变成 `name()`，直接读字段报 `E0615`；fork 里凡是读 ACP schema 字段的钩子（如自动压缩找 `/compact` 命令）升级依赖后要跟着改。
 - **上游整块删除功能 × fork 的汉化键**：agent checkpoints 被上游整体移除（`eee7501970`），冲突里 Restore Checkpoint 按钮取删除即可；随后要清掉只剩 locale 里引用的死键（`agent_ui.restore_checkpoint*`），否则永久残留。
 - **冲突块跨越多个函数时逐个比对符号**：`subagent_card.rs` 的冲突块里夹着 `fullscreen_entry`，按冲突标记裁剪会把它一起删掉，只有编译报 `no method named ...` 才暴露。合并后对冲突文件做「上游 / fork HEAD / 合并结果」的函数名集合比对。
@@ -46,6 +49,19 @@ status: active
 - **上游把函数下沉到新 crate 模块 × fork 侧旧定义**：`open_output` / `show_error_toast` 从 `git_ui::git_panel` 移到 `git_ui_core::notifications`。自动合并会同时留下 fork 的旧函数与上游的 `pub(crate) use ...`，报 `E0255 名称重复定义`；解法是删掉旧函数与之配套的测试，只保留 `pub(crate) use` 重导出。
 - **上游换掉构造函数但 fork 汉化版仍在用**：连接通话挂断确认，上游改成 `window.prompt(PromptLevel::Warning, "...", None, &["Close window and hang up"], cx)`，fork 汉化版仍是 `PromptButton::new(t!(...))`。冲突解决取 fork 文案时，`gpui::{...}` 导入里必须仍有 `PromptButton`，否则 `E0433`。
 - **tooltip / 回调是 `Fn` 不是 `FnOnce`**：把上游写死的 `&'static str` 换成 `t!` 后，`Cow`/`SharedString` 被 `move` 进回调时只有第一次调用能取走，`Disclosure::tooltip`、`PopoverMenu` 等多次调用的闭包里要 `label.clone()`。
+- **上游新增 crate × fork 的 `zed_i18n`**：上游把模块拆成新 crate（如 `language_model_selector`）时，fork 的 `t!` 调用会跟着搬过去，但新 crate 的 `Cargo.toml` 没有 `zed_i18n` 依赖 → `E0432`。合并后对新 crate 逐个补 `zed_i18n.workspace = true`。
+- **上游删 `.rules` 并入 `AGENTS.md`**：`git merge` 报 `.rules`/`AGENTS.md` 的 delete/modify 冲突（并生成 `AGENTS.md~<commit>` 残留文件）。取 fork 的两个文件，再删除残留文件；漏删会被误提交。
+- **上游把「内联 UI 逻辑」收敛为共享函数 × fork 旧内联副本**：确认框由 `ProjectPanel::build_removal_prompt(RemovalKind, names, dirty_buffers)` 统一后，fork 早前为编译写的内联版本不会冲突、会静默留下，结果是「行为可用但上游测试断言失败」（未保存警告落在 detail 而非 message）。用 `git diff <upstream> -- <file>` 找上游已删除的旧实现并恢复共享函数，不要改测试。
+- **上游改访问器语义 × fork 的回归测试**：`AgentThreadEntry::location(ix)` 从「未解析返回 None」改成「未解析也返回 `Some((原始位置, None))`」。fork 的目录跳过测试要改为断言元组第二项（`location(ix).and_then(|(_, resolved)| resolved)`），fork 逻辑本身不受影响。
+- **冲突块只覆盖函数头部 → 签名与函数体分属两侧**：`render_sandbox_authorization_path_row` 的基线已是上游新版（`granted: &settings::GrantedWritePath`），fork HEAD 是上游 #58358 之前的旧版（`path: &Path, show_border: bool`），git 只把真正不同的头部行标冲突，拼出的代码不成立（`thread_view.rs` 语法错误 `unexpected closing delimiter` 也来自此处）。解法=整函数取上游 + 重新汉化，并把调用点一并改回上游形式；按行号整段替换前先核对被替换区间的末行属于该函数，否则会多留一个 `}`。
+- **上游新增行是否全部进入合并结果，用集合核对**：对上游本轮改过的每个 `.rs`，取 `git diff -U0 <上次基线>..<upstream>` 的新增行（去空白、忽略 <12 字符），逐行查是否在合并结果里。报缺失的只应是「被 `t!` 替换」与「导入两侧合并」两类。该方法比人工读 diff 可靠，比「计数对比」更精确（见下），已入库为 `scripts/check-upstream-added.py`：`python3 scripts/check-upstream-added.py <上次合并的上游基线> <上游 ref>`。
+- **上游删功能 × fork 早年补回的代码**：fork 曾为编译丢失补回 WSL DrvFs 写入警告（`9684f5903a`），上游 #66918（Windows 原生 AppContainer 沙箱）正式移除该功能与 `AgentSettings.sandbox_permissions.warn_ntfs_grants`。判定顺序：`git grep <符号> upstream/main` 确认上游现状 → 找到删除它的提交 → 取删除 → 清 locale 死键（本轮清 4 个）。
+- **ACP SDK 每次对齐 schema 都会把可选字段包成 `MaybeUndefined`**：5.5.1 / schema 1.21.2 把 `CompactionUpdate.status` 变成 `MaybeUndefined<CompactionStatus>`，fork 直读该字段的判定要写成 `MaybeUndefined::Value(acp_v2::CompactionStatus::Completed)` 模式，`cargo check` 期即报 E0308。
+- **汉化把 `&'a str` 改成 `Cow<'a, str>` 后，借用式迭代器适配器失效**：上游 `submission_text_parts(&content, separator) -> impl Iterator<Item = &'a str>` 的 `.flat_map(str::chars)` 在汉化版下报 E0515（引用闭包参数局部值）；改成 `.collect::<String>().chars()`（std 有 `FromIterator<Cow<'_, str>> for String`），复制路径的 `.collect::<String>()` 保持可用。
+- **改文案不改键**：上游只换字符串值（如学生套餐 `$10/month in GPT Luna credits`、`Disconnected { receipt: None }` 的 detail）时，源码 `t!` 调用不动，改 en/zh-CN 两侧的值即可；新增枚举分支（`GenerateCommitMessageConfigurationTooltip::SavedModelUnavailable`）才需要新键。
+- **上游给枚举加变体 × fork 汉化的 match**：`SubagentStatus::Idle` 加入后，fork 侧汉化的分支必须补该变体，否则 E0004 分支不全。
+- **本机跑测试固定 `LC_ALL=C LANG=C`**：`crates/git/src/blame.rs` 以 `"fatal: no such path"` 匹配 git stderr，`LANG=zh_CN.UTF-8` 下 git 输出「致命错误：…」，`test_blame_untracked_path_with_large_contents` 假失败（该用例来自上游 `58be7923cf`，`blame.rs` 与上游一致时属环境问题，不是回归）。
+- **webrtc-sys 预编译包下载不可续传**：`download_webrtc()` 每次先 `remove_dir_all(OUT_DIR/webrtc-<tag>/<triple>)` 再整包下载，中断即留空目录且下次重下。稳定做法：`curl -C - -x <proxy>` 断点续传 zip → 解压到 `target/webrtc-sdk/`（zip 根目录是 `linux-x64-release`）→ 构建时设 `LK_CUSTOM_WEBRTC=<abs>/target/webrtc-sdk/linux-x64-release` 跳过下载；C++ 侧仍需 `CXXFLAGS=-fpermissive`。
 - **确认「本轮是否引入未汉化文案」用计数对比**：对 merge 变动的 rs 文件，统计 `Label::new("…")`、`Tooltip::text("…")`、`SectionHeader("…")`、`.entry("…")`、`Button::new(id, "…")` 等模式里**未包 `t!` 的命中数**，与 `HEAD:<same file>` 比较；只有计数上升才是本轮引入，历史欠账不会被误报成回归。
 
 ## 特性保留清单（每次合并后逐项核对）
@@ -55,11 +71,17 @@ status: active
 - `crates/settings_ui/*` 的设置项标题/描述为 `SharedString`（运行期本地化）；取上游新代码后补 `.into()`，上游新增设置项要与 `[SettingsPageItem; N]` 数组长度、`terminal_panel_section`/`git_hunks_section` 等分节数组同步。
 - `crates/fs/src/fs_watcher.rs` 的 `check_watch_health`（watch 健康检查）——含 `WatchBackend::watched_paths`；上游新增的 test 后端需补实现（见要点）；上游重构 `PathRegistrationState` 后要按新 `coverage` 模型重写孤儿判定；健康检查线程用 `Weak<OsWatcher>` 持有 watcher，否则会把 `OsWatcher` 及其 `BackgroundExecutor` 永久钉住（上游 `watcher_retains_scheduler_until_teardown` 用例会失败）。
 - `.github/workflows/` 仅 `release.yml` + `run_tests.yml`（精简 CI，禁止 `cargo xtask workflows` 覆盖）；上游删除 workflow 文件与 fork 的删除产生 delete/modify 冲突时取删除。
+- `crates/agent_ui/src/conversation_view/thread_view.rs` 的 `render_sandbox_authorization_path_row` 必须保持上游 `granted: &settings::GrantedWritePath` 签名（含 Source / Target / Write Path 三态），fork 曾长期保留 #58358 之前的旧实现；标题走 `agent_ui.thread_view.{sandbox_source_path,sandbox_target_path,requested_write_path}`。
 - `crates/acp_thread/src/acp_thread.rs` 的 `resolve_location` 用 `project.fs().metadata()` 跳过目录路径（上游未修，会为每个目录位置记 EISDIR 错误并可能在项目外创建工作树）；合并后确认该判断仍在，`FakeFs::read_call_count` 仍是 `test_tool_locations_skip_directories` 的断言依据。
+- `crates/auto_update` 的自建更新通道：`GITHUB_RELEASE_REPO`（现名 `ReachForStar/zed-ZH_CN`）、`release_tag` 去 `pre`/`build` 后拼 tag、`select_github_asset` 资产选择、`fork_release_notes` + `select_release_notes` 的更新说明三级兜底，以及 `release_notes_url` 指汉化版 GitHub Release 页面；`crates/zed/src/zed.rs` 关于页的 `ZH_CN_REPO_URL` 必须是同一仓库。上游若改 `github_releases::GithubRelease` 字段，fork 依赖的 `body` 要跟着核对。`crates/auto_update` 的 dev-dependencies 需保留 `db` 的 `test-support` feature，否则 `test_auto_update_downloads` 在 `db::ThreadSafeConnection::global` panic。
 - `README.md` 顶部 `> [!IMPORTANT]` 与 `> Remove this line ...` 两行完好（.rules 硬规则，勿删）。
 
 ## 关联页面
 
+- [应用内查看 Release Note 空白](../queries/release-notes-blank-fork-channel.md) — 版本号超前于上游发布线时 zed.dev 更新说明正文为空；`auto_update` 以自建 GitHub Release 正文兜底。
+- [2026-11-26 合并 upstream/main（1.32 开发线，11 提交）](../queries/upstream-merge-2026-11-26.md) — 单冲突（`fs_watcher.rs` 的 `std::collections` 导入两侧合并）、`WatchPaths` 结构变更导致的 E0609、版本行被静默抬到 1.32.0 的核对点。
+- [2026-11-25 合并 upstream/main（1.31.0 线，68 提交）](../queries/upstream-merge-2026-11-25.md) — 本轮 13 处冲突判定、上游旧实现回填、ACP SDK `MaybeUndefined` 适配、`LC_ALL=C` 测试环境坑与「上游新增行集合核对」方法，38 套件 7030 项测试数值。
+- [2026-11-23 合并上游 main（1.31.0，135 提交）](../queries/upstream-merge-2026-11-23.md) — 本轮冲突判定、`language_model_selector` 缺 `zed_i18n` 的编译失败、既有 fork 回归（窗口失活守卫、删除确认框收敛、`location()` 语义）修复与验证数值。
 - [2026-11 合并上游 main：冲突消解、编译失败链与 fork 特性核对](../queries/upstream-merge-2026-11.md) — 本轮（1.29.0，77 提交）的冲突决策、编译失败链与 fork 修复核对表。
 - [2026-10 合并上游 main：冲突消解决策与编译失败链](../queries/upstream-merge-2026-10.md) — 上一轮合并的决策、clippy 失败链、历史丢失去向与本地校验清单。
 - [汉化口径与批量替换工作流](i18n-localization-workflow.md) — 合并后补齐汉化的口径、批量脚本与 `t!` 类型适配。

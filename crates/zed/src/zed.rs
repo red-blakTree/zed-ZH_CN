@@ -122,8 +122,6 @@ impl gpui::Global for CrashHandler {}
 actions!(
     zed,
     [
-        /// Opens the element inspector for debugging UI.
-        DebugElements,
         /// Hides the application window.
         Hide,
         /// Hides all other application windows.
@@ -140,8 +138,6 @@ actions!(
         OpenDebugTasks,
         /// Shows the default semantic token rules (read-only).
         ShowDefaultSemanticTokenRules,
-        /// Resets the application database.
-        ResetDatabase,
         /// Shows all hidden windows.
         ShowAll,
         /// Toggles fullscreen mode.
@@ -1500,8 +1496,9 @@ fn initialize_pane(
 }
 
 fn open_about_window(cx: &mut App) {
-    // 汉化分支源码仓库，用于关于页面标注修改版身份（GPL-3.0 §5 合规）
-    const ZH_CN_REPO_URL: &str = "https://github.com/MindFlowLab/zed-ZH_CN";
+    // 汉化分支源码仓库，用于关于页面标注修改版身份（GPL-3.0 §5 合规）；
+    // 与自建更新通道的 auto_update::GITHUB_RELEASE_REPO 同一仓库（旧名只靠重定向）
+    const ZH_CN_REPO_URL: &str = "https://github.com/ReachForStar/zed-ZH_CN";
 
     fn about_window_icon(release_channel: ReleaseChannel) -> Arc<Image> {
         let bytes = match release_channel {
@@ -2266,7 +2263,7 @@ pub fn handle_keymap_file_changes(
                 match load_result {
                     KeymapFileLoadResult::Success { key_bindings } => {
                         reload_keymaps(cx, key_bindings);
-                        dismiss_app_notification(&notification_id.clone(), cx);
+                        dismiss_app_notification(&notification_id, cx);
                     }
                     KeymapFileLoadResult::SomeFailedToLoad {
                         key_bindings,
@@ -6312,7 +6309,6 @@ mod tests {
                 "file_finder",
                 "git",
                 "git_graph",
-                "git_onboarding",
                 "git_panel",
                 "git_picker",
                 "go_to_line",
@@ -6526,6 +6522,7 @@ mod tests {
     }
 
     pub(crate) fn init_test(cx: &mut TestAppContext) -> Arc<AppState> {
+        cx.update(|cx| cx.set_global(db::AppDatabase::test_new()));
         init_test_with_state(cx, cx.update(AppState::test))
     }
 
@@ -8740,7 +8737,6 @@ mod tests {
     }
 
     async fn init_startup_test(cx: &mut TestAppContext) -> Arc<AppState> {
-        cx.update(|cx| cx.set_global(db::AppDatabase::test_new()));
         let app_state = init_test(cx);
         cx.update(|cx| db::kvp::KeyValueStore::global(cx))
             .write_kvp(onboarding::FIRST_OPEN.to_owned(), "false".to_owned())
